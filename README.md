@@ -54,6 +54,44 @@ uv run python scripts/seed.py
 * [x] End-to-end experiment seeding via `scripts/seed.py`
 * [x] Destructive delete and full backup recovery (< 3s RTO)
 
+## Backup & Recovery
+
+### Create a Point-in-Time Backup
+Stops the MLflow server briefly to ensure a consistent snapshot across PostgreSQL metadata and local artifact files:
+
+```bash
+TS=\$(date +%Y%m%d-%H%M%S)
+mkdir -p backups/\$TS
+
+docker compose stop mlflow
+
+docker compose exec -T postgres sh -c 'pg_dump -U "\$POSTGRES_USER" -d "\(POSTGRES_DB" --format=custom' > backups/\)TS/mlflow.dump
+
+VOL=\$(docker volume ls -q | grep mlartifacts)
+docker run --rm -v "\$VOL":/data:ro -v "PWD/backups/TS":/backup alpine \
+  tar czf /backup/mlartifacts.tgz -C /data .
+
+docker compose start mlflow
+```
+
+### Restore from Backup
+Replace `<TIMESTAMP>` with the target folder name inside `backups/`:
+
+```bash
+TS=<TIMESTAMP>
+
+docker compose stop mlflow
+
+cat backups/\$TS/mlflow.dump | docker compose exec -T postgres sh -c \
+  'pg_restore -U "\(POSTGRES_USER" -d "\)POSTGRES_DB" --clean --if-exists'
+
+VOL=\$(docker volume ls -q | grep mlartifacts)
+docker run --rm -v "\$VOL":/data -v "PWD/backups/TS":/backup alpine \
+  sh -c 'rm -rf /data/* && tar xzf /backup/mlartifacts.tgz -C /data'
+
+docker compose start mlflow
+```
+
 ## Roadmap
 * [ ] Migrate artifact storage from local Docker volume to S3-compatible object storage (SeaweedFS)
 * [ ] Add reverse proxy (Traefik) and authentication middleware
