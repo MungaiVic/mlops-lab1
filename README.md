@@ -122,7 +122,7 @@ Toy data on a local SSD. Real numbers scale with data size, disk speed, and (in 
 | Backup fails mid-way (nonexistent helper image) | Passed: incomplete folder removed, MLflow restarted and healthy |
 | Backup file permissions | Passed after fix: all files owner-only |
 | Checksum verification on every stored backup | Passed |
-| Restore verification checklist (UI, artifacts, marker) | [UI and artifacts passed] |
+| Restore verification checklist (UI, artifacts, marker) | UI and artifacts passed |
 
 **Not yet tested:** corrupted backup refused before deletion, database-only restore (shows runs with missing files), `Ctrl+C` during a backup.
 
