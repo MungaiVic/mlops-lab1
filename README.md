@@ -112,7 +112,7 @@ Toy data on a local SSD. Real numbers scale with data size, disk speed, and (in 
 | Backup window (MLflow unavailable) | about 2 to 3 s | First run took 10 s because it pulled the helper image |
 | Restore, end to end | 17 s | Includes about 4 s of human confirmation, so about 13 s of machine time |
 | Slowest restore phase | about 6 s | A brand-new PostgreSQL becoming healthy |
-| Recovery point (RPO) demonstrated | [fill in] | Marker run created after the backup, absent after restore |
+| Recovery point (RPO) demonstrated | [-] | Marker run created after the backup, absent after restore |
 
 ## What was tested
 
@@ -122,7 +122,7 @@ Toy data on a local SSD. Real numbers scale with data size, disk speed, and (in 
 | Backup fails mid-way (nonexistent helper image) | Passed: incomplete folder removed, MLflow restarted and healthy |
 | Backup file permissions | Passed after fix: all files owner-only |
 | Checksum verification on every stored backup | Passed |
-| Restore verification checklist (UI, artifacts, marker) | [fill in] |
+| Restore verification checklist (UI, artifacts, marker) | [UI and artifacts passed] |
 
 **Not yet tested:** corrupted backup refused before deletion, database-only restore (shows runs with missing files), `Ctrl+C` during a backup.
 
