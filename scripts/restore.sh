@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 set -ueo pipefail
 
-trap 'echo "FAILED at line $LINENO. Stack may be partially restored." >&2' ERR
+DESTRUCTIVE_STARTED=false
+trap 'if [[ "$DESTRUCTIVE_STARTED" == true ]]; then
+        echo "FAILED at line $LINENO. Stack may be partially restored." >&2
+      else
+        echo "FAILED at line $LINENO. Nothing was modified." >&2
+      fi' ERR
 
 usage() { echo "Usage: $0 [--yes] <backup-dir>" >&2; exit 2; }
 
@@ -44,6 +49,7 @@ if [[ "$ASSUME_YES" != true ]]; then
   [[ "$answer" == "restore" ]] || { echo "Aborted."; exit 1; }
 fi
 
+DESTRUCTIVE_STARTED=true
 log "Phase 1: tearing down the stack and its volumes"
 docker compose down -v
 
