@@ -14,6 +14,7 @@ tracer = trace.get_tracer("demo")
 with tracer.start_as_current_span("predict") as span:
     span.set_attribute("model.name", "fraud-toy-model")
     span.set_attribute("customer.phone", "0712345678")   # FAKE, planted for Step 3
+    span.set_attribute("note", "customer asked to call back on 0712345678")   # FAKE number
 
 provider.shutdown()   # flushes the batch before the script exits
 # provider.force_flush()
