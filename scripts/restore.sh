@@ -72,6 +72,10 @@ for i in $(seq 1 30); do
   [[ "$i" -lt 30 ]] || { echo "MLflow never became healthy" >&2; exit 1; }
   sleep 1
 done
+EXPECTED="$(tar tzf "$BACKUP/mlartifacts.tgz" | grep -vc '/$')"
+ACTUAL="$(docker compose exec -T mlflow sh -c 'find /mlartifacts -type f | wc -l' | tr -d '[:space:]')"
+log "Artifact files: expected $EXPECTED, found $ACTUAL"
+[[ "$EXPECTED" == "$ACTUAL" ]] || { echo "artifact count mismatch" >&2; exit 1; }
 RUNS="$(docker compose exec -T postgres sh -c \
   'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -c "select count(*) from runs;"')"
 log "Runs in database: $RUNS"
