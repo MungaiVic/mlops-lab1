@@ -1,0 +1,9 @@
+global:
+  scrape_interval: 5s # In prod, usually 15 to 60s
+  scrape_timeout: 4s
+  evaluation_interval: 1m
+
+scrape_configs:
+  - job_name: otel-collector
+    static_configs:
+    - targets: ["otel-collector:8889"]
