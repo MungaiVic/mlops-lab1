@@ -1,0 +1,18 @@
+groups:
+  - name: platform-basics
+    rules:
+      - alert: CollectorTargetDown
+        expr: up{job="otel-collector"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus cannot scrape the OTelCollector"
+
+      - alert: AppMetricsMissing
+        expr: absent_over_time(predictions_total[2m])
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No prediction metrics received for 2 minutes"
