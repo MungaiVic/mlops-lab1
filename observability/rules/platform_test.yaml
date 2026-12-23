@@ -17,8 +17,8 @@ tests:
               severity: critical
               job: otel-collector
               instance: collector:8889
-        exp_annotations:
-          summary: "Prometheus cannot scrape the OTelCollector"
+    exp_annotations:
+      summary: "Prometheus cannot scrape the OTelCollector"
 
   # 2. CollectorTargetDown does NOT fire when collector is healthy
   - interval: 1m
@@ -39,8 +39,8 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
-        exp_annotations:
-          summary: "No prediction metrics received for 2 minutes"
+    exp_annotations:
+      summary: "No prediction metrics received for 2 minutes"
 
   # 4. AppMetricsMissing does NOT fire when predictions_total is arriving
   - interval: 1m
