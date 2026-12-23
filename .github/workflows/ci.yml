@@ -37,12 +37,10 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Validate prometheus rules
-        run: docker run --rm -v "${{ github.workspace }}/observability/rules:/rules:ro" --entrypoint promtool \
-              prom/prometheus:v3.17.0 check rules /rules/platform.yaml
+        run: docker run --rm -v "${{ github.workspace }}/observability/rules:/rules:ro" --entrypoint promtool prom/prometheus:v3.17.0 check rules /rules/platform.yaml
 
       - name: Run config check
-        run: docker run --rm -v "${{github.workspace}}/observability:/etc/prometheus:ro" --entrypoint promtool \
-                    prom/prometheus:v3.17.0 check config /etc/prometheus/prometheus.yaml
+        run: docker run --rm -v "${{github.workspace}}/observability:/etc/prometheus:ro" --entrypoint promtool prom/prometheus:v3.17.0 check config /etc/prometheus/prometheus.yaml
 
       - name: Test prometheus rules
         run: docker run --rm -v "${{ github.workspace }}/observability/rules:/rules:ro" --entrypoint promtool prom/prometheus:v3.17.0 test rules /rules/platform_test.yaml
