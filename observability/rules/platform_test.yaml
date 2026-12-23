@@ -1,0 +1,101 @@
+rule_files:
+  - platform.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # CollectorTargetDown fires after being down for one minute
+  - interval: 1m
+    input_series:
+      - series: 'up{job="otel-collector", instance="collector:8889"}'
+        values: '0 0 0'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: CollectorTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: otel-collector
+              instance: collector:8889
+        exp_annotations:
+          summary: "Prometheus cannot scrape the OTelCollector"
+
+  # 2. CollectorTargetDown does NOT fire when collector is healthy
+  - interval: 1m
+    input_series:
+      - series: 'up{job="otel-collector", instance="collector:8889"}'
+        values: '1 1 1'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: CollectorTargetDown
+        exp_alerts: []
+
+  # 3. AppMetricsMissing fires when predictions_total is absent
+  - interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AppMetricsMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+        exp_annotations:
+          summary: "No prediction metrics received for 2 minutes"
+
+  # 4. AppMetricsMissing does NOT fire when predictions_total is arriving
+  - interval: 1m
+    input_series:
+      - series: 'predictions_total{service="inference"}'
+        values: '10 12 15 18 20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AppMetricsMissing
+        exp_alerts: []
+
+  # 5. CollectorTargetDown does NOT fire on a single blip that recovers
+  - interval: 30s
+    input_series:
+      - series: 'up{job="otel-collector", instance="collector:8889"}'
+        values: '0 1 1 1' # down at 0 s, back up at 30s (before for: 1m completes)
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: CollectorTargetDown
+        exp_alerts: []
+
+  # 6. Wrong job down does NOT trigger CollectorTargetDown
+  - interval: 1m
+    input_series:
+      - series: 'up{job="node-exporter", instance="node:9100"}'
+        values: '0 0 0'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: CollectorTargetDown
+        exp_alerts: []
+
+    # 7. Only the down instance alerts when one replica is healthy
+  - interval: 1m
+    input_series:
+      - series: 'up{job="otel-collector", instance="collector-1:8889"}'
+        values: '0 0 0'
+      - series: 'up{job="otel-collector", instance="collector-2:8889"}'
+        values: '1 1 1'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: CollectorTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: otel-collector
+              instance: collector-1:8888
+            exp_annotations:
+              summary: "Prometheus cannot scrape the OTelCollector"
+
+    # 8. AppMetricsMissing does NOT fire on a short gap that recovers
+  - interval: 1m
+    input_series:
+      - series: 'predictions_total{service="inference"}'
+        values: '10 stale stale 12 14' # absent at 1m and 2m, back at 3m
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AppMetricsMissing
+        exp_alerts: []
