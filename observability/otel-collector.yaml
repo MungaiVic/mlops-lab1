@@ -3,6 +3,17 @@ receivers:
     protocols:
       http:
         endpoint: 0.0.0.0:4318
+  hostmetrics:
+    root_path: /hostfs
+    collection_interval: 15s
+    scrapers:
+      cpu: {}
+      memory: {}
+      filesystem:
+        metrics:
+          system.filesystem.utilization:
+            enabled: true
+
 processors:
   batch: {}
   transform/redact:
@@ -27,6 +38,6 @@ service:
       processors: [transform/redact, batch]
       exporters: [debug]
     metrics:
-      receivers: [otlp]
+      receivers: [otlp, hostmetrics]
       processors: [batch]
       exporters: [prometheus]

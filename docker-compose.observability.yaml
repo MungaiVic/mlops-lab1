@@ -4,6 +4,7 @@ services:
     command: ["--config=/etc/otelcol/config.yaml"]
     volumes:
       - ./observability/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+      - /:/hostfs:ro
     ports:
       - "127.0.0.1:4318:4318"
 
