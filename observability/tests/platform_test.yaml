@@ -58,6 +58,9 @@ tests:
       - series: 'up{job="otel-collector", instance="collector:8889"}'
         values: '0 1 1 1' # down at 0 s, back up at 30s (before for: 1m completes)
     alert_rule_test:
+      - eval_time: 0m
+        alertname: CollectorTargetDown
+        exp_alerts: []
       - eval_time: 1m
         alertname: CollectorTargetDown
         exp_alerts: []
