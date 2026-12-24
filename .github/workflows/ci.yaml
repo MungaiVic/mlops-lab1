@@ -75,6 +75,8 @@ jobs:
 
       - name: Setup OpenTofu
         uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.13
 
       - name: Format check
         run: tofu fmt -check -recursive
@@ -87,9 +89,11 @@ jobs:
 
       - name: Setup TFLint
         uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: 0.66.0
 
-      - name: Init TFLint
-        run: tflint --init
+      - name: TFLint version
+        run: tflint --version
 
       - name: Run TFLint
         run: tflint --format compact
