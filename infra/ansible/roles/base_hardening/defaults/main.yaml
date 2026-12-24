@@ -1,0 +1,5 @@
+---
+base_hardening_packages:
+  - unattended-upgrades
+  - ufw
+base_hardening_ssh_max_auth_retries: 3

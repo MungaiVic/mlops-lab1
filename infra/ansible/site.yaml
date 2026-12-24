@@ -1,0 +1,6 @@
+---
+- name: Configure platform host
+  hosts: platform
+  become: true
+  roles:
+    - base_hardening
