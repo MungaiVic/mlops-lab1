@@ -15,3 +15,16 @@ mlartifacts/
 
 backups/
 config/
+
+# OpenTofu / Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+crash.log
+
+# Ansible
+infra/ansible/inventory/hosts.ini
+*.vault-pass
+.vault_pass
+*.tfplan
