@@ -1,0 +1,8 @@
+---
+collections:
+  - name: community.docker
+    version: "5.4.2"
+
+  - name: https://github.com/ansible-collections/community.docker.git
+    type: git
+    version: c7f43ccd9d7bd1d16b5f9e4e55fa06e18a470b31
