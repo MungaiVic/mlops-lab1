@@ -1,0 +1,6 @@
+---
+mlops_postgres_user: mlflow
+mlops_postgres_db: mlflow
+mlops_postgres_password: "{{ vault_postgres_password }}"
+mlops_grafana_admin_user: admin
+mlops_grafana_admin_password: "{{ vault_grafana_admin_password }}"
