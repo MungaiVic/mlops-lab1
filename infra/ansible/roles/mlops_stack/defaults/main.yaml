@@ -1,0 +1,5 @@
+---
+mlops_stack_dir: /opt/mlops-lab1
+mlops_stack_repo_root: "{{ playbook_dir }}/../.."
+mlops_stack_wait_timeout: 240
+mlops_stack_mlflow_version: "v3.12.2-full"

@@ -15,7 +15,7 @@ variable "cpus" {
 
 variable "memory" {
   type    = string
-  default = "4G"
+  default = "6G"
 }
 
 variable "disk" {

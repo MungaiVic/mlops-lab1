@@ -28,3 +28,4 @@ infra/ansible/inventory/hosts.ini
 *.vault-pass
 .vault_pass
 *.tfplan
+infra/ansible/collections

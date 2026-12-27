@@ -122,5 +122,8 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
+      - name: Install Ansible collections
+        run: uv run --locked ansible-galaxy collection install --no-deps -r requirements.yaml -p ./collections
+
       - name: Run ansible lint
-        run: uv run ansible-lint site.yaml
+        run: uv run --locked ansible-lint --offline site.yaml
