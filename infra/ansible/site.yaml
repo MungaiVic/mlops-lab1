@@ -5,3 +5,4 @@
   roles:
     - base_hardening
     - docker
+    - mlops_stack

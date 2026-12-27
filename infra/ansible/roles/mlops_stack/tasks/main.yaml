@@ -1,0 +1,77 @@
+---
+- name: Create stack directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ mlops_stack_dir }}", mode: "0750" }
+    - { path: "{{ mlops_stack_dir }}/scripts", mode: "0750" }
+    - { path: "{{ mlops_stack_dir }}/backups", mode: "0700" }
+
+- name: Copy compose files
+  ansible.builtin.copy:
+    src: "{{ mlops_stack_repo_root }}/{{ item }}"
+    dest: "{{ mlops_stack_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - docker-compose.yml
+    - docker-compose.observability.yaml
+
+- name: Copy observability configuration
+  ansible.builtin.copy:
+    src: "{{ mlops_stack_repo_root }}/observability/"
+    dest: "{{ mlops_stack_dir }}/observability/"
+    owner: root
+    group: root
+    mode: "0644"
+    directory_mode: "0755"
+
+- name: Copy backup and restore scripts
+  ansible.builtin.copy:
+    src: "{{ mlops_stack_repo_root }}/scripts/{{ item }}"
+    dest: "{{ mlops_stack_dir }}/scripts/{{ item }}"
+    owner: root
+    group: root
+    mode: "0750"
+  loop:
+    - backup.sh
+    - restore.sh
+
+- name: Render environment file from vaulted variables
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ mlops_stack_dir }}/.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Start the stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ mlops_stack_dir }}"
+    files:
+      - docker-compose.yml
+      - docker-compose.observability.yaml
+    state: present
+    pull: missing
+    wait: true
+    wait_timeout: "{{ mlops_stack_wait_timeout }}"
+
+- name: Wait for services to answer on localhost
+  ansible.builtin.uri:
+    url: "{{ item }}"
+    status_code: 200
+  register: mlops_stack_health
+  until: mlops_stack_health.status == 200
+  retries: 30
+  delay: 5
+  changed_when: false
+  loop:
+    - http://127.0.0.1:5001/health
+    - http://127.0.0.1:3000/api/health
+    - http://127.0.0.1:9090/-/ready
