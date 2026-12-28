@@ -29,3 +29,4 @@ infra/ansible/inventory/hosts.ini
 .vault_pass
 *.tfplan
 infra/ansible/collections
+config/s3.json
