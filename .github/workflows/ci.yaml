@@ -89,6 +89,8 @@ jobs:
         run: tofu init -backend=false
 
       - name: Validate
+        env:
+          TF_VAR_state_passphrase: "ci-validate-placeholder-not-a-secret"
         run: tofu validate
 
       - name: Setup TFLint
