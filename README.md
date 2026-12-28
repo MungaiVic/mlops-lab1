@@ -38,8 +38,9 @@ A Multipass VM (`platform-lab-01`) is provisioned by OpenTofu (with enforced cli
 │       ├── requirements.yaml# pinned GitHub collection sources (bypasses Galaxy 503s)
 │       ├── site.yaml        # main playbook (hardening, docker, mlops_stack)
 │       └── roles/
-│           ├── docker/      # Docker installation and daemon config
-│           └── mlops_stack/ # defaults/, templates/.env.j2, tasks/main.yaml
+            ├── base_hardening # Hardening of the VM
+│           ├── docker/        # Docker installation and daemon config
+│           └── mlops_stack/   # defaults/, templates/.env.j2, tasks/main.yaml
 ├── pyproject.toml           # Python dependencies for the seed script & tooling
 ├── uv.lock                  # locked dependency graph
 ├── scripts/
