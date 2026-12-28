@@ -58,9 +58,12 @@ tests:
       - series: 'up{job="otel-collector", instance="collector:8889"}'
         values: '0 1 1 1' # down at 0 s, back up at 30s (before for: 1m completes)
     alert_rule_test:
+      - eval_time: 0m
+        alertname: CollectorTargetDown
+        exp_alerts: [] # pending with for: 1m; FAILS if for: is removed
       - eval_time: 1m
         alertname: CollectorTargetDown
-        exp_alerts: []
+        exp_alerts: [] # recovered
 
   # 6. Wrong job down does NOT trigger CollectorTargetDown
   - interval: 1m
@@ -96,6 +99,9 @@ tests:
       - series: 'predictions_total{service="inference"}'
         values: '10 stale stale 12 14' # absent at 1m and 2m, back at 3m
     alert_rule_test:
+      - eval_time: 2m
+        alertname: AppMetricsMissing
+        exp_alerts: [] # pending with for: 2m; FAILS if for: is removed
       - eval_time: 4m
         alertname: AppMetricsMissing
-        exp_alerts: []
+        exp_alerts: [] # recovered
