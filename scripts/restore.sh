@@ -26,8 +26,14 @@ BACKUP="$(cd "$BACKUP_ARG" && pwd)"      # absolute path, resolved BEFORE we cha
 
 cd "$(dirname "$0")/.."                  # run from the repo root, wherever you launched it
 
+COMPOSE=(docker compose -f docker-compose.yml)
+if [[ -f docker-compose.observability.yaml ]]; then
+  COMPOSE+=(-f docker-compose.observability.yaml)
+fi
+
 HELPER_IMAGE="alpine:3.22"               # pinned, never a floating tag
 MLFLOW_URL="http://localhost:5001"
+S3_BUCKET="${MLFLOW_S3_BUCKET:-mlflow-artifacts}"
 
 log() { printf '[%3ss] %s\n' "$SECONDS" "$*"; }
 
@@ -37,7 +43,7 @@ verify_sums() {
 }
 
 log "Phase 0: verifying backup integrity"
-for f in mlflow.dump mlartifacts.tgz SHA256SUMS; do
+for f in mlflow.dump seaweedfs_data.tgz SHA256SUMS; do
   [[ -f "$BACKUP/$f" ]] || { echo "Missing $f in $BACKUP" >&2; exit 1; }
 done
 (cd "$BACKUP" && verify_sums)
@@ -51,26 +57,27 @@ fi
 
 DESTRUCTIVE_STARTED=true
 log "Phase 1: tearing down the stack and its volumes"
-docker compose down -v
+"${COMPOSE[@]}" down -v
 
 log "Phase 2: starting a fresh Postgres and waiting until healthy"
-docker compose up -d --wait postgres
+"${COMPOSE[@]}" up -d --wait postgres
 
 log "Phase 3: restoring the database"
-docker compose exec -T postgres sh -c \
+# shellcheck disable=SC2016 # Expanded inside the postgres container
+"${COMPOSE[@]}" exec -T postgres sh -c \
   'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --single-transaction' \
   < "$BACKUP/mlflow.dump"
 
-log "Phase 4: restoring artifacts into a fresh volume"
-docker compose create mlflow
-VOLS="$(docker volume ls -q --filter label=com.docker.compose.volume=mlartifacts)"
+log "Phase 4: restoring seaweedfs_data into a fresh volume"
+"${COMPOSE[@]}" create seaweedfs
+VOLS="$(docker volume ls -q --filter label=com.docker.compose.volume=seaweedfs_data)"
 [[ "$(printf '%s\n' "$VOLS" | grep -c .)" -eq 1 ]] \
-  || { echo "Expected exactly one mlartifacts volume, found: '$VOLS'" >&2; exit 1; }
+  || { echo "Expected exactly one seaweedfs_data volume, found: '$VOLS'" >&2; exit 1; }
 docker run --rm -v "$VOLS":/data -v "$BACKUP":/backup:ro "$HELPER_IMAGE" \
-  tar xzf /backup/mlartifacts.tgz -C /data
+  tar xzf /backup/seaweedfs_data.tgz -C /data
 
 log "Phase 5: starting the full stack"
-docker compose up -d
+"${COMPOSE[@]}" up -d --wait
 
 log "Phase 6: smoke tests"
 for i in $(seq 1 30); do
@@ -78,11 +85,14 @@ for i in $(seq 1 30); do
   [[ "$i" -lt 30 ]] || { echo "MLflow never became healthy" >&2; exit 1; }
   sleep 1
 done
-EXPECTED="$(tar tzf "$BACKUP/mlartifacts.tgz" | grep -vc '/$')"
-ACTUAL="$(docker compose exec -T mlflow sh -c 'find /mlartifacts -type f | wc -l' | tr -d '[:space:]')"
-log "Artifact files: expected $EXPECTED, found $ACTUAL"
-[[ "$EXPECTED" == "$ACTUAL" ]] || { echo "artifact count mismatch" >&2; exit 1; }
-RUNS="$(docker compose exec -T postgres sh -c \
+
+BUCKETS="$("${COMPOSE[@]}" exec -T seaweedfs sh -c 'echo "s3.bucket.list" | weed shell')"
+grep -qE "^[[:space:]]*${S3_BUCKET}([[:space:]]|$)" <<<"$BUCKETS" \
+  || { echo "Bucket '$S3_BUCKET' not found in SeaweedFS after restore" >&2; exit 1; }
+log "SeaweedFS bucket verified: $S3_BUCKET"
+
+# shellcheck disable=SC2016 # Expanded inside the postgres container
+RUNS="$("${COMPOSE[@]}" exec -T postgres sh -c \
   'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -c "select count(*) from runs;"')"
 log "Runs in database: $RUNS"
 log "DONE in ${SECONDS}s"
