@@ -61,6 +61,7 @@ log "stopping mlflow and seaweedfs so nothing writes during the backup"
 "${COMPOSE[@]}" stop mlflow seaweedfs
 
 log "dumping database"
+# shellcheck disable=SC2016 # Expanded inside the postgres container
 "${COMPOSE[@]}" exec -T postgres sh -c \
   'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom' \
   > "$DEST/mlflow.dump.partial"

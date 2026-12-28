@@ -63,6 +63,7 @@ log "Phase 2: starting a fresh Postgres and waiting until healthy"
 "${COMPOSE[@]}" up -d --wait postgres
 
 log "Phase 3: restoring the database"
+# shellcheck disable=SC2016 # Expanded inside the postgres container
 "${COMPOSE[@]}" exec -T postgres sh -c \
   'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --single-transaction' \
   < "$BACKUP/mlflow.dump"
@@ -90,6 +91,7 @@ grep -qE "^[[:space:]]*${S3_BUCKET}([[:space:]]|$)" <<<"$BUCKETS" \
   || { echo "Bucket '$S3_BUCKET' not found in SeaweedFS after restore" >&2; exit 1; }
 log "SeaweedFS bucket verified: $S3_BUCKET"
 
+# shellcheck disable=SC2016 # Expanded inside the postgres container
 RUNS="$("${COMPOSE[@]}" exec -T postgres sh -c \
   'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -c "select count(*) from runs;"')"
 log "Runs in database: $RUNS"
