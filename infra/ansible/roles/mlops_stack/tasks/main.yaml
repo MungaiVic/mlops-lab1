@@ -8,8 +8,10 @@
     mode: "{{ item.mode }}"
   loop:
     - { path: "{{ mlops_stack_dir }}", mode: "0750" }
+    - { path: "{{ mlops_stack_dir }}/config", mode: "0755" }
     - { path: "{{ mlops_stack_dir }}/scripts", mode: "0750" }
     - { path: "{{ mlops_stack_dir }}/backups", mode: "0700" }
+
 
 - name: Copy compose files
   ansible.builtin.copy:
@@ -49,6 +51,15 @@
     owner: root
     group: root
     mode: "0600"
+  no_log: true
+
+- name: Render SeaweedFS s3.json configuration
+  ansible.builtin.template:
+    src: s3.json.j2
+    dest: "{{ mlops_stack_dir }}/config/s3.json"
+    owner: root
+    group: root
+    mode: "0644"
   no_log: true
 
 - name: Start the stack

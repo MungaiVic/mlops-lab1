@@ -1,0 +1,18 @@
+{
+  "identities": [
+    {
+      "name": "mlflow",
+      "credentials": [
+        {
+          "accessKey": "{{ vault_seaweedfs_access_key }}",
+          "secretKey": "{{ vault_seaweedfs_secret_key }}"
+        }
+      ],
+      "actions": [
+        "Read:{{ mlflow_s3_bucket | default('mlflow-artifacts') }}",
+        "Write:{{ mlflow_s3_bucket | default('mlflow-artifacts') }}",
+        "List:{{ mlflow_s3_bucket | default('mlflow-artifacts') }}"
+      ]
+    }
+  ]
+}
