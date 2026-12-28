@@ -1,223 +1,255 @@
-# MLOps Lab 1: Reproducible, Hardened MLflow & Observability Stack
+# MLOps Lab 1: A Hardened, Rebuildable MLflow and Observability Stack
 
-A self-hosted, on-prem-style MLOps lab built to prove two things: **the platform can be rebuilt from scratch identically, and it can be broken and brought back with evidence.**
+A self-hosted, on-prem-style MLOps lab built to show two things with evidence: that the platform can be **rebuilt from code**, and that it can be **broken and brought back**.
 
-A Multipass VM (`platform-lab-01`) is provisioned by OpenTofu (with enforced client-side state encryption), hardened and configured by Ansible (with vaulted secrets), and runs MLflow alongside an observability stack (OpenTelemetry, Prometheus, Grafana) via Docker Compose. Backup and restore scripts handle the PostgreSQL database and artifact volume as a consistent pair.
+A Multipass VM (`platform-lab-01`) is provisioned by OpenTofu (with client-side state encryption), hardened and configured by Ansible (with vaulted secrets), and runs MLflow plus an observability stack (OpenTelemetry Collector, Prometheus, Grafana) through Docker Compose. Backup and restore scripts treat the PostgreSQL database and the artifact volume as one consistent pair.
 
-**Last tested:** 28 Dec 2026 | **Tested by:** Victor | **Environment:** Multipass VM (`platform-lab-01`) via OpenTofu + Ansible on macOS (Apple silicon), toy data
+**Last tested:** 28 Dec 2026 | **Tested by:** Victor | **Environment:** macOS (Apple silicon), Multipass VM, toy data
+
+> Items shown as `[fill in]` have not been measured or confirmed yet. Nothing in this README claims more than has been tested.
 
 ## Architecture
 
-| Layer / Component | Detail |
+| Layer | Detail |
 |---|---|
-| Infrastructure (IaC) | OpenTofu (`>= 1.13.0`) provisioning a Multipass VM (`platform-lab-01`) with enforced native state & plan encryption (`pbkdf2` + `aes_gcm`) |
-| Configuration Management | Ansible (`docker` and `mlops_stack` roles) with Ansible Vault secrets and idempotent deployment (`ok=19, changed=0`) |
-| Tracking server | MLflow (`ghcr.io/mlflow/mlflow`, pinned `-full` tag, e.g. `v3.12.2-full`), started with `--serve-artifacts` so clients log artifacts over HTTP and never need storage credentials |
-| Backend store | PostgreSQL (`postgres:18.7-alpine`) holding experiments, runs, parameters, metrics, and model registry metadata |
+| Infrastructure as code | OpenTofu provisions the VM from a cloud-init template (key-only SSH, no password login). State and plan files are encrypted client-side (`pbkdf2` key derivation, `aes_gcm`, `enforced = true`). The passphrase is kept in the macOS Keychain |
+| Configuration management | Ansible roles `base_hardening`, `docker`, and `mlops_stack`. Secrets are in Ansible Vault. A second run of the playbook reports `changed=0` |
+| Tracking server | MLflow (`ghcr.io/mlflow/mlflow`, pinned `-full` tag), started with `--serve-artifacts` so clients upload artifacts over HTTP and never hold storage credentials |
+| Backend store | PostgreSQL (`postgres:18.7-alpine`): experiments, runs, parameters, metrics, registry metadata |
 | Artifact store | Docker named volume `mlartifacts`, mounted at `/mlartifacts` |
-| Observability | OpenTelemetry Collector, Prometheus (`:9090`), and Grafana (`:3000`) |
-| Python tooling | `uv` (`pyproject.toml` and `uv.lock`) for the client, seed script, and Ansible toolchain |
-| CI / Supply chain | GitHub Actions running `tofu fmt`/`validate`, `ansible-lint`, `shellcheck`, `gitleaks`, and pinned Git-based Ansible collections |
+| Observability | OpenTelemetry Collector (OTLP in, Prometheus endpoint out, OTTL redaction on traces), Prometheus with alert rules and `promtool` unit tests, Grafana with a provisioned data source |
+| Python tooling | `uv` (`pyproject.toml`, `uv.lock`) for the client, scripts, and the Ansible toolchain |
+| CI | GitHub Actions, every action pinned to a full commit SHA. Jobs: ShellCheck, Compose validation, gitleaks, Prometheus rule checks and tests, OpenTofu (`fmt`, `validate`, TFLint, Trivy config scan), and `ansible-lint` |
 
-**What lives where.** The database knows *about* the models and the volume holds the model *files*. They are a pair: lose either one and the registry is broken. That is why backup and restore always handle both together.
+**What lives where.** The database knows *about* the models, and the volume holds the model *files*. They are a pair: lose either one and the registry is broken. That is why backup and restore always handle both together.
+
+## Tested versions
+
+| Component | Version |
+|---|---|
+| OpenTofu | 1.13.13 |
+| Multipass provider | `todoroff/multipass` `~> 2.0` (exact build recorded in `.terraform.lock.hcl`) |
+| Multipass | `[fill in]` |
+| VM image | Ubuntu 24.04 LTS (arm64) |
+| ansible-core | 2.22.1 (as seen in CI) |
+| `community.docker` | 5.4.2, installed from Git with `--no-deps` |
+| Docker Engine / Compose | `[fill in]` / v5.8.1 |
+| PostgreSQL | 18.7 |
+| MLflow image | `[fill in: pinned -full tag]` |
+| OTel Collector (contrib) | 0.167.0 |
+| Prometheus | v3.17.0 |
+| Grafana | `[fill in]` |
 
 ## Repository layout
 
 ```text
 .
-├── .github/workflows/
-│   └── ci.yaml              # OpenTofu, Ansible, ShellCheck, and gitleaks checks
-├── backups/                 # backup snapshots (gitignored, owner-only permissions)
-├── docker-compose.yml       # PostgreSQL, MLflow, and observability services
-├── .env.example             # template for local settings (real .env is gitignored)
+├── .github/workflows/ci.yaml
+├── docker-compose.yml                  # PostgreSQL and MLflow
+├── docker-compose.observability.yaml   # Collector, Prometheus, Grafana
+├── .env.example                        # template; the real .env is gitignored
+├── observability/
+│   ├── otel-collector.yaml
+│   ├── prometheus.yaml
+│   ├── rules/platform.yaml             # alert rules
+│   ├── tests/platform_test.yaml        # promtool unit tests
+│   └── grafana/provisioning/datasources/
 ├── infra/
-│   ├── tofu/
-│   │   └── versions.tf      # OpenTofu providers and enforced state/plan encryption
+│   ├── tofu/                           # VM, cloud-init template, state encryption
 │   └── ansible/
-│       ├── ansible.cfg      # inventory, SSH key, and pipelining config
-│       ├── requirements.yaml# pinned GitHub collection sources (bypasses Galaxy 503s)
-│       ├── site.yaml        # main playbook (hardening, docker, mlops_stack)
-│       └── roles/
-            ├── base_hardening # Hardening of the VM
-│           ├── docker/        # Docker installation and daemon config
-│           └── mlops_stack/   # defaults/, templates/.env.j2, tasks/main.yaml
-├── pyproject.toml           # Python dependencies for the seed script & tooling
-├── uv.lock                  # locked dependency graph
-├── scripts/
-│   ├── seed.py              # creates sample experiments, runs, and a registered model
-│   ├── backup.sh            # consistent backup of database and artifacts
-│   ├── restore.sh           # verified, confirmed, tested restore
-    ├── otel_load.py         # generates synthetic telemetry load for Prometheus/Grafana
-    └── otel_demo.py         # emits sample telemetry to verify the OTel pipeline
-└── src/
-    └── mlops_lab1/          # package source
+│       ├── ansible.cfg
+│       ├── requirements.yaml           # pinned Git source for the collection
+│       ├── site.yaml
+│       ├── group_vars/platform/        # plain vars plus an encrypted vault file
+│       ├── inventory/                  # generated from OpenTofu output, gitignored
+│       └── roles/{base_hardening,docker,mlops_stack}/
+├── scripts/                            # seed.py, backup.sh, restore.sh, otel_demo.py, otel_load.py
+├── pyproject.toml / uv.lock
+└── src/mlops_lab1/
 ```
+(Regenerate with `tree -L 3 -I '.venv|collections|.terraform|backups|.git'` if it drifts.)
 
-## Quickstart (Full VM Lifecycle)
+## Prerequisites
 
-### 1. Load the OpenTofu state passphrase (macOS Keychain)
-The state encryption passphrase is stored in **macOS Keychain** (`mlops-lab1-tofu-state`) rather than committed files or `~/.zshrc`.
+- macOS with Homebrew: `brew install multipass opentofu`, plus `uv`.
+- A dedicated SSH key, loaded into the agent (Ansible cannot type a passphrase):
+  ```zsh
+  ssh-keygen -t ed25519 -f ~/.ssh/platform_lab -C platform-lab
+  ssh-add --apple-use-keychain ~/.ssh/platform_lab
+  ```
+- macOS **Local Network** permission for the terminal app, or the VM cannot be reached.
+- An Ansible Vault password file outside the repo, referenced through `ANSIBLE_VAULT_PASSWORD_FILE`. Without it the encrypted variables cannot be read.
+- The OpenTofu state passphrase in the Keychain (step 1 below).
 
-First-time setup:
+## Quickstart
+
+**1. State passphrase (macOS Keychain)**
 ```zsh
+# first time only
 security add-generic-password -a "$USER" -s "mlops-lab1-tofu-state" -w "$(openssl rand -base64 32)"
-```
-
-Load it into your current shell session before running OpenTofu:
-```zsh
+# every new shell
 export TF_VAR_state_passphrase="$(security find-generic-password -a "$USER" -s "mlops-lab1-tofu-state" -w)"
 ```
 
-### 2. Provision the VM with OpenTofu
+**2. Provision the VM**
 ```zsh
 cd infra/tofu
 tofu init
-tofu apply
+tofu plan -out=plan.tfplan     # read it
+tofu apply plan.tfplan
+tofu output -raw ansible_inventory > ../ansible/inventory/hosts.ini
 ```
 
-### 3. Configure and deploy the stack with Ansible
+**3. Configure and deploy**
 ```zsh
 cd ../ansible
 uv run ansible-galaxy collection install --no-deps -r requirements.yaml -p ./collections
 uv run ansible-playbook site.yaml
+uv run ansible-playbook site.yaml     # expect changed=0
 ```
-Ansible installs Docker, renders `/opt/mlops-lab1/.env` from `defaults/main.yaml` and vaulted secrets, starts the Compose stack, and waits for health endpoints:
-- **MLflow:** `[http://127.0.0.1:5001/health](http://127.0.0.1:5001/health)`
-- **Grafana:** `[http://127.0.0.1:3000/api/health](http://127.0.0.1:3000/api/health)`
-- **Prometheus:** `[http://127.0.0.1:9090/-/ready](http://127.0.0.1:9090/-/ready)`
+Ansible hardens the host, installs Docker, writes `/opt/mlops-lab1/.env` (mode 0600) from vaulted secrets, starts the stack, and waits for the health endpoints on the VM's loopback.
 
-### 4. Seed sample data
+**4. Reach the services (they listen on the VM's loopback only)**
+```zsh
+# stop any local copy of the stack first, then:
+ssh -N -L 5001:127.0.0.1:5001 -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 platform@<vm-ip>
+```
+
+**5. Seed sample data**
 ```zsh
 uv sync
 uv run python scripts/seed.py
 ```
-The script sets the tracking URI explicitly and stops if it is wrong, because MLflow otherwise falls back silently to a local SQLite file.
+The script sets the tracking URI and stops if it is wrong, because MLflow otherwise falls back silently to a local SQLite file.
 
-## Backup
-
-```bash
-./scripts/backup.sh
-```
-
-**What it does**
-1. Checks that PostgreSQL is running and records whether MLflow was.
-2. Stops MLflow so nothing writes during the copy.
-3. Dumps the database to `mlflow.dump.partial`, then renames it to `mlflow.dump` only on success.
-4. Archives the artifact volume (mounted read-only) into `mlartifacts.tgz`.
-5. Validates both files (the dump is readable and the archive opens) and writes `SHA256SUMS`.
-6. Restarts MLflow and waits for its health endpoint, even if an earlier step failed. If the run failed, the incomplete backup folder is deleted.
-
-**Output:** `backups/<timestamp>/` containing exactly `mlflow.dump`, `mlartifacts.tgz`, and `SHA256SUMS`, all readable by the owner only.
-
-## Restore
-
-> **Warning:** this deletes the project's Docker volumes and replaces them with the backup. It asks for confirmation.
+## Backup and restore (run on the VM)
 
 ```bash
-./scripts/restore.sh backups/<timestamp>
+cd /opt/mlops-lab1
+sudo ./scripts/backup.sh
+sudo ./scripts/restore.sh backups/<timestamp>        # asks you to type "restore"
+sudo ./scripts/restore.sh --yes backups/<timestamp>  # non-interactive
 ```
 
-**What it does**
-1. Verifies the checksums **before** touching anything. A bad backup stops the script with data intact.
-2. Asks you to type `restore` (use `--yes` for automation).
-3. Tears down the stack and volumes.
-4. Starts a fresh PostgreSQL and waits for its health check.
-5. Restores the database in a single transaction (all or nothing).
-6. Restores artifacts into a fresh volume while MLflow is still stopped.
-7. Starts the stack and runs smoke tests (MLflow health and the run count in the database).
+**Backup.** Records whether MLflow is running, stops it, dumps the database to a `.partial` file that is renamed only on success, archives the artifact volume read-only, validates both files, writes `SHA256SUMS`, then restarts MLflow and waits for its health endpoint. A trap restarts MLflow even if a step fails, and a failed run deletes its incomplete folder. Output is `backups/<timestamp>/` with exactly `mlflow.dump`, `mlartifacts.tgz`, and `SHA256SUMS`, all owner-only.
 
-## Verification checklist (after every restore)
+**Restore.** Warning: this deletes the project's Docker volumes. It verifies checksums before touching anything, asks for confirmation, tears the stack down, starts a fresh PostgreSQL, restores the database in a single transaction, restores artifacts into a fresh volume while MLflow is down, then starts the stack and runs smoke tests (MLflow health and the run count).
 
+**Verification checklist after every restore**
 - [ ] MLflow UI loads
 - [ ] Expected experiments and run counts are present
-- [ ] Expected registered model versions and the `champion` alias are present
-- [ ] A model's artifact files open in the UI
+- [ ] Expected model versions and the `champion` alias are present
+- [ ] A model's artifact files open
 - [ ] Anything created after the backup is absent, as expected
 
 ## Measured results
 
-Toy data on a local SSD. Real numbers scale with data size, disk speed, and (in production) the network.
-
-| Measure | Result | Notes |
+| Measure | Result | Where measured |
 |---|---|---|
-| Backup window (MLflow unavailable) | about 2 to 3 s | First run took 10 s because it pulled the helper image |
-| Restore, end to end | 17 s | Includes about 4 s of human confirmation, so about 13 s of machine time |
-| Slowest restore phase | about 6 s | A brand-new PostgreSQL becoming healthy |
-| Recovery point (RPO) demonstrated | [-] | Marker run created after the backup, absent after restore |
-| Ansible idempotency check | `ok=19 changed=0` | Re-run of `site.yaml` produced zero drift |
+| Backup window (MLflow unavailable) | about 2 to 3 s (10 s on the first run, which pulled a helper image) | Docker Desktop on the laptop |
+| Restore, end to end | 17 s, of which about 4 s was typing the confirmation | Docker Desktop on the laptop |
+| Slowest restore phase | about 6 s, a fresh PostgreSQL becoming healthy | Docker Desktop on the laptop |
+| VM first provision | 3 min 12 s, including the wait for cloud-init | Multipass |
+| VM memory resize (4G to 6G) | 19 s, in place, with a VM restart | Multipass |
+| Backup and restore on the VM | `[fill in]` | VM |
+| Full rebuild from nothing | `[fill in]` | VM |
+| Recovery point (RPO) demonstrated | `[fill in]` marker created after a backup and absent after restore | VM |
+
+All figures use toy data. Real numbers scale with data size, disk speed, and the network.
 
 ## What was tested
 
 | Test | Result |
 |---|---|
-| Full VM lifecycle (provision → deploy → seed → destroy → rebuild) | Passed |
-| Ansible idempotency (`uv run ansible-playbook site.yaml` second run) | Passed (`ok=19, changed=0, failed=0`) |
-| OpenTofu native state encryption (`pbkdf2` + `aes_gcm`, `enforced = true`) | Passed (`encrypted_data` verified in `terraform.tfstate`) |
-| Normal backup, then restore from it (on `platform-lab-01`) | Passed |
+| Normal backup, then restore (laptop) | Passed |
+| Normal backup, then restore on the VM | Passed (UI and artifacts checked) |
 | Backup fails mid-way (nonexistent helper image) | Passed: incomplete folder removed, MLflow restarted and healthy |
-| Backup file permissions | Passed after fix: all files owner-only |
-| Checksum verification on every stored backup | Passed |
-| Restore verification checklist (UI, artifacts, marker) | UI and artifacts passed |
+| Restore given a damaged dump | Passed: refused in Phase 0, exit 1, nothing deleted |
+| Restore given a missing checksum file | Passed: refused with a clear message, nothing deleted |
+| Backup file permissions | Passed after a fix: all files owner-only |
+| Checksums on every stored backup | Passed |
+| Ansible idempotency, second run | Passed: `ok=19 changed=0 failed=0` |
+| OpenTofu state encryption | Passed: encrypted data verified in the state file |
+| Collector redaction | Passed: a known phone attribute and a number inside free text were both masked in Collector output |
+| Alert rule unit tests (`promtool test rules`) | Passing locally and in CI. A mutation check showed the "short blip" test still passed with the `for:` clause removed, so it does not yet guard that behaviour `[update when fixed]` |
+| Reboot test: services return on their own | `[fill in]` |
 
-**Not yet tested:** corrupted backup refused before deletion, database-only restore (shows runs with missing files), `Ctrl+C` during a backup.
+**Not yet tested:** database-only restore (expected to show runs with missing files), `Ctrl+C` during a backup, backup and restore against object storage.
 
 ## Security notes
 
-- **OpenTofu state encryption:** `terraform.tfstate` and plan files are encrypted client-side with `pbkdf2` (SHA-512) + `aes_gcm` (AES-256-GCM) with `enforced = true` (temporary unencrypted migration fallback removed). The passphrase lives in macOS Keychain.
-- **CI hygiene:** `tofu validate` uses a scoped non-secret placeholder (`TF_VAR_state_passphrase: "ci-validate-placeholder-not-a-secret"`), third-party actions are pinned, and `community.docker` (`5.4.2`) is installed directly from GitHub with `--no-deps`.
-- **Network binding:** Services are published on `127.0.0.1` only, and PostgreSQL publishes no port.
-- **Secrets:** Managed via Ansible Vault and rendered to `/opt/mlops-lab1/.env`. Backups are gitignored and owner-only.
-- **Image pinning:** Image tags are pinned, never `latest`.
-- **Model safety:** Models are saved in the skops format, and only the single type the safety audit named (`sklearn.tree._tree.Tree`) is trusted.
-- **Finding:** the official MLflow image runs as root (`uid=0`). See the hardening backlog.
-- **There is currently no authentication or TLS on MLflow.** It is safe only because it is bound to localhost.
+- **State encryption:** `pbkdf2` plus `aes_gcm` with `enforced = true`. The strength depends on the passphrase. The passphrase and the vault password are outside the repo and must be backed up elsewhere, because losing either makes the encrypted data unrecoverable.
+- **Access:** SSH is key-only, root login and password authentication are disabled, and `MaxAuthTries` is 3. The `platform` user has passwordless sudo so Ansible can run unattended, which is a deliberate trade-off.
+- **Network:** all services are published on `127.0.0.1` on the VM, PostgreSQL publishes no port, and reaching a UI needs an SSH tunnel.
+- **Secrets:** Ansible Vault, rendered to `/opt/mlops-lab1/.env` with mode 0600, tasks that touch them run with `no_log`. Backups are gitignored and owner-only.
+- **Supply chain:** image tags are pinned, never `latest`. GitHub Actions are pinned to full commit SHAs. The `community.docker` collection is installed from a pinned Git reference with `--no-deps`, because Ansible Galaxy was down. Collections have no lock file, so every collection is listed and pinned explicitly.
+- **Telemetry:** the Collector masks a known phone attribute and a Kenyan mobile-number pattern in the traces pipeline.
+- **Model safety:** models are saved in the skops format and only the one type the safety audit named (`sklearn.tree._tree.Tree`) is trusted.
+- **Open findings:** the official MLflow image runs as root. MLflow has no authentication or TLS and is safe only because it is bound to loopback.
 
 ## Known limitations
 
-- Backups are stored on the same machine as the data, so this is not yet a real backup.
-- OpenTofu state is still local (encrypted, but single-machine); remote state with locking is deferred until moving off Multipass.
-- The restore smoke test checks MLflow health and the database run count only. Artifact contents are verified by hand through the checklist above.
+- Backups sit on the same machine as the data, so this is not yet a real backup.
+- OpenTofu state is local. It is encrypted but lives on one machine, so CI can validate the code but cannot plan or apply, and a hosted runner cannot reach the Multipass VM.
+- Alerts have no Alertmanager, so nothing is paged.
+- Redaction covers the traces pipeline only, and it is a denylist. Metrics and any future logs are not covered, and the pattern matches Kenyan mobile formats only.
+- The restore smoke test checks MLflow health and the database run count. Artifact contents are verified by hand.
 - MLflow is stopped during backup, which is simple and consistent but not zero-downtime.
 - Nothing is scheduled or rotated.
-- Results come from toy data and a laptop.
+- The VM's address is assigned by DHCP and changes when the VM is rebuilt, so the inventory is regenerated from OpenTofu output each time.
+- All results come from toy data on a laptop.
 
 ## Hardening backlog
 
 | Priority | Item | Why |
 |---|---|---|
 | High | Off-host, encrypted backups (3-2-1) | Same-host backups do not survive host loss |
-| High | Scheduled backups **and** scheduled restore tests | An untested backup is a hope |
+| High | Scheduled backups and scheduled restore tests | An untested backup is a hope |
 | High | Authentication and TLS in front of MLflow | Currently unauthenticated |
+| High | Alertmanager with an inhibition rule | Alerts currently page no one, and one root cause fires several alerts |
 | Medium | Run containers as non-root | The official image runs as root |
-| Medium | Compose healthcheck for MLflow | Scripts currently poll from outside |
-| Medium | Retention policy | Each backup holds a full copy of the data |
-| Low | Lock to prevent concurrent backup or restore runs | |
-| Low | Environment-specific OpenTofu overrides (`dev`/`prod` `.tfvars`) | Separate tuning without duplicating IaC |
+| Medium | Compose healthcheck for MLflow | The scripts poll from outside |
+| Medium | Decide a patching policy for Docker packages | They come from Docker's own apt repository, so confirm they are not covered by the default unattended-upgrade origins |
+| Medium | Retention policy for backups | Each one holds a full copy of the data |
+| Medium | Fix the "short blip" alert test | A mutation check showed it cannot fail |
+| Low | Lock against concurrent backup or restore runs | |
+| Low | Environment-specific variable files for OpenTofu | Separate tuning without duplicating code |
 
 ## Roadmap
 
-- [x] Provision VM with OpenTofu and configure stack with Ansible
-- [x] OpenTofu native state encryption (`pbkdf2` + `aes_gcm`)
-- [x] Telemetry pipeline (OpenTelemetry Collector, Prometheus, Grafana)
-- [ ] Environment-specific variable split (`envs/dev.tfvars` and `envs/prod.tfvars`)
-- [ ] Artifact storage on an S3-compatible store (SeaweedFS). MinIO was ruled out because its community edition is archived and ships source only, with no official images.
+- [x] Provision the VM with OpenTofu and configure the stack with Ansible
+- [x] OpenTofu native state encryption
+- [x] Telemetry pipeline with alerts and redaction
+- [ ] Reboot test and rebuild timing recorded in this README
+- [ ] Artifact storage on an S3-compatible store (SeaweedFS). MinIO was ruled out because its community edition is archived and ships source only, with no official images
 - [ ] Reverse proxy with authentication and TLS
+- [ ] Install Ansible collections in CI without depending on a public registry (cache, vendored tarball, or an internal mirror)
 
 ## Lessons learned (things that broke)
 
-- **Ansible Galaxy 503 flakiness in CI.** Galaxy API outages broke `ansible-galaxy collection install`. Fixed by removing the Galaxy name from `requirements.yaml`, pinning `community.docker` directly to its GitHub tag (`type: git`), and passing `--no-deps`.
-- **Silent fallback to local files.** Without a tracking URI, MLflow wrote to a local SQLite file and nothing failed. The seed script now sets the URI and stops if it is wrong.
+- **Silent fallback to local files.** With no tracking URI, MLflow wrote to a local SQLite file and nothing failed. The seed script now sets the URI and stops if it is wrong.
 - **Missing artifact flags.** Without `--artifacts-destination` and `--serve-artifacts`, uploads appear to succeed but the data lives inside the container and disappears when it is recreated.
-- **Postgres 18 moved its data directory.** The named volume must be mounted at `/var/lib/postgresql` for 18 and later images.
-- **A safety net that was never armed.** Fault injection showed a failed backup left MLflow stopped, because the exit trap had been dropped from the script. It is now registered before the first destructive step.
-- **A racy check.** ShellCheck flagged `grep -q` in a pipeline under `pipefail` (SC2337). The command output is now captured first and matched afterwards.
-- **A leaky umask.** The archive was created inside a container with its own umask and came out world-readable. It is now created with `umask 077` and the backup folders are `700`.
-- **A security feature working as designed.** MLflow's skops audit refused to save a Random Forest until its one untrusted type was explicitly allowed.
+- **Postgres 18 moved its data directory.** The volume must be mounted at `/var/lib/postgresql` for 18 and later.
+- **A safety net that was never armed.** Fault injection showed a failed backup left MLflow stopped, because the exit trap had been dropped. It is now registered before the first destructive step.
+- **A racy check.** ShellCheck flagged `grep -q` in a pipeline under `pipefail`. The output is now captured first and matched afterwards.
+- **A leaky umask.** The archive was created inside a container with its own umask and came out world-readable. It is now created with `umask 077`.
+- **A test that could not fail.** A mutation check (removing `for:` from an alert) left a unit test passing, which showed it was decoration.
+- **Test files in the rules folder.** Prometheus loads every YAML in its rules folder, so unit tests belong in a separate folder.
+- **A running process does not re-read its config.** The Collector and Grafana needed a recreate after config changes, and I learned to verify that the running process picked them up.
+- **YAML is strict about spaces around colons.** `batch:{}` became a string, and `- pgdata: /path` became a mapping.
+- **Names must match exactly.** `.yml` versus `.yaml`, `base-hardening` versus `base_hardening`, and a mount path versus a filename each failed without a helpful hint.
+- **Ansible templates every argument.** Docker's `{{.Server.Version}}` collided with Jinja, and needs `{% raw %}`.
+- **macOS Local Network permission.** A terminal without it could not reach the VM, and the first apply timed out and left the resource tainted.
+- **Ansible cannot answer a key passphrase.** The key must be loaded into the SSH agent.
+- **The VM's address list changed.** Docker added bridge addresses and DHCP moved the main one, so the inventory selects the primary address explicitly instead of taking the first.
+- **Pinning does not cover transitive dependencies.** Ansible Galaxy was down for days. Pinning the collection to Git still left its dependencies to resolve from Galaxy, hence `--no-deps`.
 
 ## Decisions
 
-- **Pinned `-full` image over a custom Dockerfile.** It removes a build step and a failure point. The trade-off is a larger image with more bundled dependencies, to be scanned and compared later.
-- **OpenTofu native state encryption over plaintext local state.** Uses `pbkdf2` + `aes_gcm` (post-quantum safe symmetric encryption at rest) with the passphrase kept in macOS Keychain.
-- **GitHub-pinned Ansible collections over Galaxy.** Removes an unreliable external dependency from CI.
+- **Pinned `-full` MLflow image over a custom Dockerfile.** It removes a build step and a failure point. The trade-off is a larger image with more bundled dependencies, to be scanned and compared later.
+- **OpenTofu with native state encryption.** Local state is encrypted, and the passphrase stays out of the repo.
+- **Provider health check before adoption.** The Multipass provider and MinIO were both judged on project health and maintenance, and MinIO was rejected.
+- **Collector-side redaction as a safety net.** The stronger fix is not to emit sensitive data at the source.
 - **Stop-the-app backups.** The simplest approach that guarantees the database and artifacts match.
+- **Services on loopback, reached by SSH tunnel.** Secure by default, with TLS and authentication on the backlog.
 - **Local volume now, object storage later.** The restore drill comes first, and the same runbook will be re-run against the new store.
