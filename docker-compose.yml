@@ -22,13 +22,47 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "127.0.0.1:5001:5000"
+      - "127.0.0.1:5001:5001"
     volumes:
       - mlartifacts:/mlartifacts
     environment:
       MLFLOW_BACKEND_STORE_URI: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-    command: mlflow server --host 0.0.0.0 --port 5000 --artifacts-destination /mlartifacts --serve-artifacts
+      MLFLOW_S3_ENDPOINT_URL: ${MLFLOW_S3_ENDPOINT_URL}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      MLFLOW_S3_IGNORE_TLS: "true"
+    command: >
+          mlflow server
+          --host 0.0.0.0
+          --port 5001
+          --backend-store-uri postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+          --artifacts-destination s3://${MLFLOW_S3_BUCKET}
+          --serve-artifacts
+
+  seaweedfs:
+    image: chrislusf/seaweedfs@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef # v4.59
+    container_name: seaweedfs
+    restart: unless-stopped
+    command: >
+          server
+          -dir=/data
+          -s3
+          -s3.port=8333
+          -s3.config=/etc/seaweedfs/s3.json
+    volumes:
+      - seaweedfs_data:/data
+      - ./config/s3.json:/etc/seaweedfs/s3.json:ro
+    expose:
+      - "8333"
+      - "9333"
+      # No published ports needed; MLflow reaches it over the Compose network.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9333/cluster/status >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
 volumes:
   pgdata:
   mlartifacts:
+  seaweedfs_data:
