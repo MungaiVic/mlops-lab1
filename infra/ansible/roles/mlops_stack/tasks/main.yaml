@@ -73,6 +73,31 @@
     wait: true
     wait_timeout: "{{ mlops_stack_wait_timeout }}"
 
+- name: Check existing SeaweedFS S3 buckets
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - seaweedfs
+      - sh
+      - -c
+      - echo "s3.bucket.list" | weed shell
+  register: mlops_stack_seaweedfs_buckets
+  changed_when: false
+
+- name: Ensure MLflow artifacts bucket exists in SeaweedFS
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - seaweedfs
+      - sh
+      - -c
+      - echo "s3.bucket.create -name {{ mlflow_s3_bucket | default('mlflow-artifacts') }}" | weed shell
+  when: (mlflow_s3_bucket | default('mlflow-artifacts')) not in mlops_stack_seaweedfs_buckets.stdout
+  register: mlops_stack_seaweedfs_bucket_create
+  changed_when: mlops_stack_seaweedfs_bucket_create.rc == 0
+
 - name: Wait for services to answer on localhost
   ansible.builtin.uri:
     url: "{{ item }}"
