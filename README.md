@@ -2,9 +2,9 @@
 
 A self-hosted, on-prem-style MLOps lab built to show two things with evidence: that the platform can be **rebuilt from code**, and that it can be **broken and brought back**.
 
-A Multipass VM (`platform-lab-01`) is provisioned by OpenTofu (with client-side state encryption), hardened and configured by Ansible (with vaulted secrets), and runs MLflow plus an observability stack (OpenTelemetry Collector, Prometheus, Grafana) through Docker Compose. Backup and restore scripts treat the PostgreSQL database and the artifact volume as one consistent pair.
+A Multipass VM (`platform-lab-01`) is provisioned by OpenTofu (with client-side state encryption), hardened and configured by Ansible (with vaulted secrets), and runs MLflow, SeaweedFS, and an observability stack (OpenTelemetry Collector, Prometheus, Grafana) through Docker Compose. Backup and restore scripts treat the PostgreSQL database and the SeaweedFS artifact store (`seaweedfs_data`) as one consistent pair.
 
-**Last tested:** 28 Dec 2026 | **Tested by:** Victor | **Environment:** macOS (Apple silicon), Multipass VM, toy data
+**Last tested:** 29 Dec 2026 | **Tested by:** Victor | **Environment:** macOS (Apple silicon), Multipass VM, toy data
 
 > Items shown as `[fill in]` have not been measured or confirmed yet. Nothing in this README claims more than has been tested.
 
@@ -13,15 +13,15 @@ A Multipass VM (`platform-lab-01`) is provisioned by OpenTofu (with client-side 
 | Layer | Detail |
 |---|---|
 | Infrastructure as code | OpenTofu provisions the VM from a cloud-init template (key-only SSH, no password login). State and plan files are encrypted client-side (`pbkdf2` key derivation, `aes_gcm`, `enforced = true`). The passphrase is kept in the macOS Keychain |
-| Configuration management | Ansible roles `base_hardening`, `docker`, and `mlops_stack`. Secrets are in Ansible Vault. A second run of the playbook reports `changed=0` |
+| Configuration management | Ansible roles `base_hardening`, `docker`, and `mlops_stack`. Secrets are in Ansible Vault. `mlops_stack` templates `config/s3.json` (`0644`, `no_log: true`), runs an idempotent `mlflow-artifacts` bucket check/create via `weed shell`, and uses a `Recreate SeaweedFS` handler flushed before bucket checks. A second run of the playbook reports `changed=0` |
 | Tracking server | MLflow (`ghcr.io/mlflow/mlflow`, pinned `-full` tag), started with `--serve-artifacts` so clients upload artifacts over HTTP and never hold storage credentials |
 | Backend store | PostgreSQL (`postgres:18.7-alpine`): experiments, runs, parameters, metrics, registry metadata |
-| Artifact store | Docker named volume `mlartifacts`, mounted at `/mlartifacts` |
+| Artifact store | SeaweedFS S3-compatible object store backed by the `seaweedfs_data` Docker named volume, with `config/s3.json` rendered from Ansible Vault (`0644` mode) and an idempotent `mlflow-artifacts` bucket |
 | Observability | OpenTelemetry Collector (OTLP in, Prometheus endpoint out, OTTL redaction on traces), Prometheus with alert rules and `promtool` unit tests, Grafana with a provisioned data source |
 | Python tooling | `uv` (`pyproject.toml`, `uv.lock`) for the client, scripts, and the Ansible toolchain |
 | CI | GitHub Actions, every action pinned to a full commit SHA. Jobs: ShellCheck, Compose validation, gitleaks, Prometheus rule checks and tests, OpenTofu (`fmt`, `validate`, TFLint, Trivy config scan), and `ansible-lint` |
 
-**What lives where.** The database knows *about* the models, and the volume holds the model *files*. They are a pair: lose either one and the registry is broken. That is why backup and restore always handle both together.
+**What lives where.** The database knows *about* the models, and SeaweedFS holds the model *files*. They are a pair: lose either one and the registry is broken. That is why backup and restore always handle both together.
 
 ## Tested versions
 
@@ -36,6 +36,7 @@ A Multipass VM (`platform-lab-01`) is provisioned by OpenTofu (with client-side 
 | Docker Engine / Compose | `[fill in]` / v5.8.1 |
 | PostgreSQL | 18.7 |
 | MLflow image | `[fill in: pinned -full tag]` |
+| SeaweedFS | `[fill in: pinned image tag]` |
 | OTel Collector (contrib) | 0.167.0 |
 | Prometheus | v3.17.0 |
 | Grafana | `[fill in]` |
@@ -45,9 +46,10 @@ A Multipass VM (`platform-lab-01`) is provisioned by OpenTofu (with client-side 
 ```text
 .
 ├── .github/workflows/ci.yaml
-├── docker-compose.yml                  # PostgreSQL and MLflow
+├── docker-compose.yml                  # PostgreSQL, MLflow, and SeaweedFS
 ├── docker-compose.observability.yaml   # Collector, Prometheus, Grafana
 ├── .env.example                        # template; the real .env is gitignored
+├── config/                             # SeaweedFS s3.json (rendered by Ansible)
 ├── observability/
 │   ├── otel-collector.yaml
 │   ├── prometheus.yaml
@@ -62,7 +64,7 @@ A Multipass VM (`platform-lab-01`) is provisioned by OpenTofu (with client-side 
 │       ├── site.yaml
 │       ├── group_vars/platform/        # plain vars plus an encrypted vault file
 │       ├── inventory/                  # generated from OpenTofu output, gitignored
-│       └── roles/{base_hardening,docker,mlops_stack}/
+│       └── roles/{base_hardening,docker,mlops_stack}/  # includes handlers/main.yaml
 ├── scripts/                            # seed.py, backup.sh, restore.sh, otel_demo.py, otel_load.py
 ├── pyproject.toml / uv.lock
 └── src/mlops_lab1/
@@ -107,7 +109,7 @@ uv run ansible-galaxy collection install --no-deps -r requirements.yaml -p ./col
 uv run ansible-playbook site.yaml
 uv run ansible-playbook site.yaml     # expect changed=0
 ```
-Ansible hardens the host, installs Docker, writes `/opt/mlops-lab1/.env` (mode 0600) from vaulted secrets, starts the stack, and waits for the health endpoints on the VM's loopback.
+Ansible hardens the host, installs Docker, writes `/opt/mlops-lab1/.env` (mode 0600) and `/opt/mlops-lab1/config/s3.json` (mode 0644) from vaulted secrets, starts the stack, ensures the `mlflow-artifacts` bucket exists in SeaweedFS, and waits for the health endpoints on the VM's loopback.
 
 **4. Reach the services (they listen on the VM's loopback only)**
 ```zsh
@@ -131,9 +133,11 @@ sudo ./scripts/restore.sh backups/<timestamp>        # asks you to type "restore
 sudo ./scripts/restore.sh --yes backups/<timestamp>  # non-interactive
 ```
 
-**Backup.** Records whether MLflow is running, stops it, dumps the database to a `.partial` file that is renamed only on success, archives the artifact volume read-only, validates both files, writes `SHA256SUMS`, then restarts MLflow and waits for its health endpoint. A trap restarts MLflow even if a step fails, and a failed run deletes its incomplete folder. Output is `backups/<timestamp>/` with exactly `mlflow.dump`, `mlartifacts.tgz`, and `SHA256SUMS`, all owner-only.
+Both scripts use a `COMPOSE` array to automatically include `docker-compose.observability.yaml` alongside `docker-compose.yml` when present, avoiding orphan container warnings.
 
-**Restore.** Warning: this deletes the project's Docker volumes. It verifies checksums before touching anything, asks for confirmation, tears the stack down, starts a fresh PostgreSQL, restores the database in a single transaction, restores artifacts into a fresh volume while MLflow is down, then starts the stack and runs smoke tests (MLflow health and the run count).
+**Backup.** Records whether MLflow and SeaweedFS are running, stops both (to keep LevelDB2 metadata in `/data/filerldb2` consistent), dumps the database to a `.partial` file that is renamed only on success, archives the `seaweedfs_data` volume read-only, validates both files, writes `SHA256SUMS`, then restarts SeaweedFS and MLflow and waits for MLflow's health endpoint. A trap restarts both services even if a step fails, and a failed run deletes its incomplete folder. Output is `backups/<timestamp>/` with exactly `mlflow.dump`, `seaweedfs_data.tgz`, and `SHA256SUMS`, all owner-only.
+
+**Restore.** Warning: this deletes the project's Docker volumes. It verifies checksums before touching anything, asks for confirmation, tears the stack down, starts a fresh PostgreSQL, restores the database in a single transaction, restores `seaweedfs_data` into a fresh volume while SeaweedFS is down, then starts the full stack and runs smoke tests (MLflow health, `mlflow-artifacts` bucket existence via `weed shell`, and the run count).
 
 **Verification checklist after every restore**
 - [ ] MLflow UI loads
@@ -163,6 +167,7 @@ All figures use toy data. Real numbers scale with data size, disk speed, and the
 |---|---|
 | Normal backup, then restore (laptop) | Passed |
 | Normal backup, then restore on the VM | Passed (UI and artifacts checked) |
+| SeaweedFS S3 backup & restore on the VM | Passed (`seaweedfs_data` archived/restored, `mlflow-artifacts` verified via `weed shell`) |
 | Backup fails mid-way (nonexistent helper image) | Passed: incomplete folder removed, MLflow restarted and healthy |
 | Restore given a damaged dump | Passed: refused in Phase 0, exit 1, nothing deleted |
 | Restore given a missing checksum file | Passed: refused with a clear message, nothing deleted |
@@ -174,14 +179,14 @@ All figures use toy data. Real numbers scale with data size, disk speed, and the
 | Alert rule unit tests (`promtool test rules`) | Passing locally and in CI. A mutation check showed the "short blip" test still passed with the `for:` clause removed, so it does not yet guard that behaviour `[update when fixed]` |
 | Reboot test: services return on their own | `[fill in]` |
 
-**Not yet tested:** database-only restore (expected to show runs with missing files), `Ctrl+C` during a backup, backup and restore against object storage.
+**Not yet tested:** database-only restore (expected to show runs with missing files), `Ctrl+C` during a backup.
 
 ## Security notes
 
 - **State encryption:** `pbkdf2` plus `aes_gcm` with `enforced = true`. The strength depends on the passphrase. The passphrase and the vault password are outside the repo and must be backed up elsewhere, because losing either makes the encrypted data unrecoverable.
 - **Access:** SSH is key-only, root login and password authentication are disabled, and `MaxAuthTries` is 3. The `platform` user has passwordless sudo so Ansible can run unattended, which is a deliberate trade-off.
 - **Network:** all services are published on `127.0.0.1` on the VM, PostgreSQL publishes no port, and reaching a UI needs an SSH tunnel.
-- **Secrets:** Ansible Vault, rendered to `/opt/mlops-lab1/.env` with mode 0600, tasks that touch them run with `no_log`. Backups are gitignored and owner-only.
+- **Secrets:** Ansible Vault, rendered to `/opt/mlops-lab1/.env` with mode 0600 and `/opt/mlops-lab1/config/s3.json` with mode 0644 (so the non-root container process can read it); tasks that touch them run with `no_log`. Backups are gitignored and owner-only.
 - **Supply chain:** image tags are pinned, never `latest`. GitHub Actions are pinned to full commit SHAs. The `community.docker` collection is installed from a pinned Git reference with `--no-deps`, because Ansible Galaxy was down. Collections have no lock file, so every collection is listed and pinned explicitly.
 - **Telemetry:** the Collector masks a known phone attribute and a Kenyan mobile-number pattern in the traces pipeline.
 - **Model safety:** models are saved in the skops format and only the one type the safety audit named (`sklearn.tree._tree.Tree`) is trusted.
@@ -193,8 +198,8 @@ All figures use toy data. Real numbers scale with data size, disk speed, and the
 - OpenTofu state is local. It is encrypted but lives on one machine, so CI can validate the code but cannot plan or apply, and a hosted runner cannot reach the Multipass VM.
 - Alerts have no Alertmanager, so nothing is paged.
 - Redaction covers the traces pipeline only, and it is a denylist. Metrics and any future logs are not covered, and the pattern matches Kenyan mobile formats only.
-- The restore smoke test checks MLflow health and the database run count. Artifact contents are verified by hand.
-- MLflow is stopped during backup, which is simple and consistent but not zero-downtime.
+- The restore smoke test checks MLflow health, `mlflow-artifacts` bucket existence in SeaweedFS via `weed shell`, and the database run count. Individual artifact contents are verified by hand.
+- MLflow and SeaweedFS are stopped during backup, which is simple and consistent but not zero-downtime.
 - Nothing is scheduled or rotated.
 - The VM's address is assigned by DHCP and changes when the VM is rebuilt, so the inventory is regenerated from OpenTofu output each time.
 - All results come from toy data on a laptop.
@@ -220,8 +225,8 @@ All figures use toy data. Real numbers scale with data size, disk speed, and the
 - [x] Provision the VM with OpenTofu and configure the stack with Ansible
 - [x] OpenTofu native state encryption
 - [x] Telemetry pipeline with alerts and redaction
+- [x] Artifact storage on an S3-compatible store (SeaweedFS). MinIO was ruled out because its community edition is archived and ships source only, with no official images
 - [ ] Reboot test and rebuild timing recorded in this README
-- [ ] Artifact storage on an S3-compatible store (SeaweedFS). MinIO was ruled out because its community edition is archived and ships source only, with no official images
 - [ ] Reverse proxy with authentication and TLS
 - [ ] Install Ansible collections in CI without depending on a public registry (cache, vendored tarball, or an internal mirror)
 
@@ -229,6 +234,8 @@ All figures use toy data. Real numbers scale with data size, disk speed, and the
 
 - **Silent fallback to local files.** With no tracking URI, MLflow wrote to a local SQLite file and nothing failed. The seed script now sets the URI and stops if it is wrong.
 - **Missing artifact flags.** Without `--artifacts-destination` and `--serve-artifacts`, uploads appear to succeed but the data lives inside the container and disappears when it is recreated.
+- **`s3.json` file permissions.** SeaweedFS came up unhealthy until `config/s3.json` was set to `0644` so the non-root container process could read it.
+- **`meta: flush_handlers` ordering.** A `notify:` handler runs at the end of the play, so `flush_handlers` is required before the bucket check/create tasks to ensure SeaweedFS is recreated with the new config first.
 - **Postgres 18 moved its data directory.** The volume must be mounted at `/var/lib/postgresql` for 18 and later.
 - **A safety net that was never armed.** Fault injection showed a failed backup left MLflow stopped, because the exit trap had been dropped. It is now registered before the first destructive step.
 - **A racy check.** ShellCheck flagged `grep -q` in a pipeline under `pipefail`. The output is now captured first and matched afterwards.
@@ -252,4 +259,4 @@ All figures use toy data. Real numbers scale with data size, disk speed, and the
 - **Collector-side redaction as a safety net.** The stronger fix is not to emit sensitive data at the source.
 - **Stop-the-app backups.** The simplest approach that guarantees the database and artifacts match.
 - **Services on loopback, reached by SSH tunnel.** Secure by default, with TLS and authentication on the backlog.
-- **Local volume now, object storage later.** The restore drill comes first, and the same runbook will be re-run against the new store.
+- **SeaweedFS over MinIO for S3-compatible artifact storage.** MinIO's community edition is archived and ships source only; SeaweedFS provides official images and keeps the same backup/restore runbook.
