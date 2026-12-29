@@ -1,0 +1,20 @@
+---
+- name: Recreate SeaweedFS
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - -f
+      - docker-compose.yml
+      - -f
+      - docker-compose.observability.yaml
+      - up
+      - -d
+      - --force-recreate
+      - --no-deps
+      - --wait
+      - seaweedfs
+  args:
+    chdir: "{{ mlops_stack_dir | default('/opt/mlops-lab1') }}"
+
+  changed_when: true

@@ -56,11 +56,12 @@
 - name: Render SeaweedFS s3.json configuration
   ansible.builtin.template:
     src: s3.json.j2
-    dest: "{{ mlops_stack_dir }}/config/s3.json"
+    dest: "{{ mlops_stack_dir | default('/opt/mlops-lab1') }}/config/s3.json"
     owner: root
     group: root
     mode: "0644"
   no_log: true
+  notify: Recreate SeaweedFS
 
 - name: Start the stack
   community.docker.docker_compose_v2:
@@ -72,6 +73,9 @@
     pull: missing
     wait: true
     wait_timeout: "{{ mlops_stack_wait_timeout }}"
+
+- name: Apply SeaweedFS config changes before bucket checks
+  ansible.builtin.meta: flush_handlers
 
 - name: Check existing SeaweedFS S3 buckets
   ansible.builtin.command:
